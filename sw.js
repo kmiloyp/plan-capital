@@ -1,7 +1,7 @@
 /* Plan de Capital — service worker
-   v6 · la página siempre se busca primero en la red (network-first),
+   v8 · la página siempre se busca primero en la red (network-first),
    así una versión nueva entra sola sin tener que reinstalar la app. */
-const CACHE = "plan-capital-v7";
+const CACHE = "plan-capital-v8";
 const ASSETS = [
   "./",
   "./index.html",
