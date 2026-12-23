@@ -71,10 +71,13 @@ dialog h2{font-size:19px;margin-bottom:6px}.g2{display:grid;grid-template-column
       <div><label for="iS">Aposté ($)</label><input id="iS" inputmode="numeric"></div>
       <div><label for="iC">Cuota real</label><input id="iC" inputmode="decimal"></div>
     </div>
+    <p class="say" id="prev" style="margin:0 0 12px"></p>
     <div class="acts"><button class="btn win" id="bW">Gané</button><button class="btn lose" id="bL">Perdí</button></div>
   </section>
   <section class="state" id="state" hidden><div class="dots" id="dots2"></div><h2 id="stT"></h2><p id="stP"></p><button class="btn" id="stB"></button></section>
-  <div class="quiet"><button id="bUndo">Deshacer último</button><button id="bBank">Corregir saldo</button><button id="bClose">Cerrar día</button></div>
+  <div class="quiet"><button id="bUndo">Deshacer último</button><button id="bBank">Mi saldo real</button><button id="bClose">Terminar por hoy</button></div>
+  <div class="quiet" style="margin:0"><button id="bCash">Retiro o recarga</button></div>
+  <p class="note" style="text-align:center">No hace falta cerrar el día: a medianoche se recalcula solo con tu saldo.</p>
   <div class="sum"><div><span>Base de hoy</span><b id="sBase"></b></div><div><span>Meta de hoy</span><b id="sTar"></b></div></div>
   <div class="brake"><span id="brTx"></span><div class="track"><i id="brBar"></i></div></div>
 </main>
@@ -119,7 +122,7 @@ var Calc=(function(){
     o.target=base*o.F;
     var r=reparto(o.F,plan); o.n=r.n;o.p=r.p;o.viable=r.viable;
     var moves=day?day.moves:[];
-    o.hechas=moves.filter(function(m){return m.t!=="a";}).length;
+    o.hechas=moves.filter(function(m){return m.t==="w"||m.t==="l";}).length;
     o.disp=Math.max(0,plan.max-o.hechas);
     o.necesarias=(bank>=o.target-0.5||o.p<=0||bank<=0)?0:Math.ceil(Math.log(o.target/bank)/Math.log(1+o.p*g)-1e-9);
     o.quedan=Math.min(o.necesarias,o.disp);
@@ -130,7 +133,7 @@ var Calc=(function(){
     o.stake=Math.max(0,Math.ceil(stake-1e-6));
     if(o.stake>bank-o.piso) o.stake=Math.max(0,Math.floor(bank-o.piso));
     if(bank>=plan.meta-0.5) o.estado="meta";
-    else if(day&&(day.locked||(o.hechas>0&&bank<=o.piso+1))) o.estado="freno";
+    else if(day&&(day.locked||(moves.some(function(m){return m.t!=="a";})&&bank<=o.piso+1))) o.estado="freno";
     else if(idx<0) o.estado="antes";
     else if(rest<=0) o.estado="vencido";
     else if(day&&day.closed) o.estado="cerrado";
@@ -190,7 +193,7 @@ function dia(){if(!S.day)S.day={date:hoy(),base:S.bank,freno:S.plan.freno,moves:
 
 function render(){
   rollover();var P=S.plan;O=Calc.dia(P,S.day,S.bank,hoy());
-  var mv=S.day?S.day.moves.filter(function(m){return m.t!=="a"}):[];
+  var mv=S.day?S.day.moves.filter(function(m){return m.t==="w"||m.t==="l"}):[];
   $("hSub").textContent=O.estado==="antes"?"Empieza el "+fecha(P.inicio):O.rest>0?"Día "+O.dia+" de "+P.dias+" · termina "+fecha(O.fin):"Plazo terminado";
   $("mBank").textContent=money(S.bank);$("mMeta").textContent=short(P.meta);
   $("pBar").style.width=Math.min(100,S.bank/P.meta*100)+"%";
@@ -204,7 +207,7 @@ function render(){
   if(jugar){
     $("say").textContent="Tu siguiente entrada";$("big").textContent=money(O.stake);
     $("say2").textContent=nf(O.stake/S.bank*100,1)+"% de tu saldo · "+(O.necesarias>O.disp?"te quedan "+O.disp+" y no alcanzan para la meta de hoy":"faltan "+O.quedan+(O.quedan===1?" entrada":" entradas"));
-    $("iS").value=fmt.format(O.stake);$("iC").value=String(P.cuota).replace(".",",");
+    tocado=false;$("iC").value=String(P.cuota).replace(".",",");sugerir();
   }else{
     var T={freno:["Por hoy paramos","El freno se activó para cuidar tu capital. Mañana el plan se recalcula con "+money(S.bank)+"."],
       cumplido:["Meta de hoy cumplida","No necesitas más entradas. Cierra el día y descansa."],
@@ -220,7 +223,7 @@ function render(){
   }
   $("bUndo").hidden=!(S.day&&S.day.moves.length&&!S.day.closed);
   $("bClose").hidden=!jugar&&O.estado!=="maximo"&&O.estado!=="freno";
-  $("bBank").hidden=O.estado==="freno"||O.estado==="cerrado";
+  $("bBank").hidden=$("bCash").hidden=O.estado==="freno"||O.estado==="cerrado";
   var perd=Math.max(0,O.base-S.bank),lim=O.base-O.piso;
   $("brTx").textContent="Freno del "+O.freno+"%: hoy puedes bajar hasta "+money(O.piso);
   $("brBar").style.width=(lim>0?Math.min(100,perd/lim*100):0)+"%";
@@ -238,20 +241,40 @@ function tablas(){
   }
   $("plBody").innerHTML=rows||'<tr><td colspan="5">No quedan días por proyectar.</td></tr>';
 }
+var tocado=false,sug=0;
+function sugerir(){
+  var c=dec($("iC").value);if(c<=1)c=S.plan.cuota;
+  var g=c-1,falta=Math.max(0,O.target-S.bank);
+  sug=Math.max(0,Math.ceil(Math.min(S.bank*O.p,S.bank-O.piso,falta/g)-1e-6));
+  var n=O.p>0?Math.ceil(Math.log(O.target/S.bank)/Math.log(1+O.p*g)-1e-9):0,q=Math.min(n,O.disp);
+  if(!tocado)$("iS").value=fmt.format(sug);
+  var st=num($("iS").value),gan=Math.round(st*g),queda=S.bank+gan;
+  $("big").textContent=money(sug);
+  $("say2").textContent=nf(sug/S.bank*100,1)+"% de tu saldo · "+(n>O.disp?"te quedan "+O.disp+" y no alcanzan para la meta de hoy":"faltan "+q+(q===1?" entrada":" entradas")+" a cuota "+nf(c,2));
+  $("prev").textContent="Si ganas: +"+money(gan)+". "+(queda>=O.target-0.5?"Con esta cumples la meta de hoy.":"Quedarían faltando "+money(O.target-queda)+".");
+  var hechas=(S.day?S.day.moves:[]).filter(function(m){return m.t==="w"||m.t==="l"}),h="";
+  for(var i=0;i<hechas.length+q;i++)h+='<i class="'+(i<hechas.length?hechas[i].t:(i===hechas.length?"nx":""))+'"></i>';
+  $("dots").innerHTML=h;
+}
+$("iC").oninput=sugerir;$("iS").oninput=function(){tocado=true;sugerir()};
 function jugada(gano){
   var st=num($("iS").value),c=dec($("iC").value);
   if(!st||st>S.bank){toast("Revisa el valor apostado");return}
   if(c<=1){toast("La cuota debe ser mayor que 1");return}
   function ok(){var d=dia(),delta=gano?Math.round(st*(c-1)):-st;S.bank+=delta;d.moves.push({t:gano?"w":"l",stake:st,odds:c,delta:delta});save();render();toast(gano?"Ganada: +"+money(delta):"Anotada: "+money(delta))}
-  if(st>O.stake*1.05)ask("Es más de lo sugerido","La sugerencia era "+money(O.stake)+" y anotaste "+money(st)+". ¿La registro así?",ok);else ok();
+  if(st>S.bank*S.plan.pct/100+1)ask("Pasa tu tope por entrada","Tu tope es "+S.plan.pct+"% ("+money(S.bank*S.plan.pct/100)+") y anotaste "+money(st)+". ¿La registro así?",ok);else ok();
 }
 function cerrar(){ask("¿Cerrar el día?","Terminas con "+money(S.bank)+". Mañana arrancas desde ahí.",function(){var d=dia();d.closed=true;d.end=S.bank;save();render()})}
+function saldoReal(nv){
+  if(!nv||nv===S.bank)return;var d=dia();d.moves.push({t:"r",delta:nv-S.bank});S.bank=nv;
+}
 function corregir(nv){
   if(!nv||nv===S.bank)return;var d=dia(),delta=nv-S.bank;d.base=Math.max(0,d.base+delta);d.moves.push({t:"a",delta:delta});S.bank=nv;
 }
 $("bW").onclick=function(){jugada(true)};$("bL").onclick=function(){jugada(false)};
 $("bClose").onclick=cerrar;
-$("bBank").onclick=function(){ask("Corregir saldo","Úsalo para retiros, recargas o diferencias con la casa. No cuenta como ganancia ni pérdida.",function(v){corregir(v);save();render()},S.bank)};
+$("bBank").onclick=function(){ask("Mi saldo real","Escribe lo que muestra la casa. La diferencia cuenta como ganancia o pérdida de hoy y se recalculan las entradas.",function(v){saldoReal(v);save();render()},S.bank)};
+$("bCash").onclick=function(){ask("Retiro o recarga","Escribe cómo quedó tu saldo después de retirar o recargar. No cuenta como ganancia ni pérdida.",function(v){corregir(v);save();render()},S.bank)};
 $("bUndo").onclick=function(){ask("¿Deshacer el último registro?","Úsalo solo si te equivocaste al anotar.",function(){var m=S.day.moves.pop();S.bank-=m.delta;if(m.t==="a")S.day.base-=m.delta;save();render()})};
 function fin(){var i=$("cIni").value,n=num($("cDias").value);$("cEnd").textContent=i&&n?n+" días: del "+fecha(i)+" al "+fecha(Calc.add(i,n-1))+".":""}
 function abrirCfg(){
@@ -295,6 +318,11 @@ var entry="";
   if(entry.length===4){if(entry===PIN){$("lock").hidden=true;$("app").hidden=false;render()}else{entry="";setTimeout(function(){Array.prototype.forEach.call($("pin").children,function(d){d.classList.remove("on")})},200);toast("Clave incorrecta")}}
 };$("pad").appendChild(b)});
 load();
+if(!S.fix9){
+  if(S.day&&S.day.date===hoy())S.day.moves.forEach(function(m){if(m.t==="a"){m.t="r";S.day.base-=m.delta}});
+  S.fix9=true;save();
+}
+setInterval(function(){if(!$("app").hidden&&S.day&&S.day.date!==hoy())render()},30000);
 document.addEventListener("visibilitychange",function(){if(!document.hidden&&!$("app").hidden)render()});
 if("serviceWorker" in navigator)addEventListener("load",function(){navigator.serviceWorker.register("./sw.js").catch(function(){})});
 })();
